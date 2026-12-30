@@ -6151,7 +6151,7 @@ var createStateManager = ({ appId, getRoomId, getSelfId, getLocalUserId, ensureR
     const runWhenReady = (peerId, fn) => {
       const waitP = waitPeerReady(peerId);
       if (waitP === false) return;
-      readyRoomForPeer(peerId, waitP).then((rid) => rid !== null ? fn(rid) : void 0).catch(noOp2);
+      readyRoomForPeer(peerId, waitP).then((rid2) => rid2 !== null ? fn(rid2) : void 0).catch(noOp2);
     };
     stateAction.onMessage((raw, { peerId: fromPeerId }) => {
       if (isDestroyed() || isPeerBanned(fromPeerId) || !isObj(raw)) return;
@@ -7168,10 +7168,10 @@ var createRoomWithBridge = (onPeer, onPeerLeave, onSelfLeave, roomOptions = {}) 
   localEndpointP.catch(noOp2);
   const localSelfIdP = localSelfId ? Promise.resolve(localSelfId) : localEndpointP.then((ep) => ep.peerId);
   localSelfIdP.catch(noOp2);
-  const setEffectiveRoomId = (rid) => {
-    if (rid && rid !== effectiveRoomId) {
-      effectiveRoomId = rid;
-      emitRoomIdChanged(rid);
+  const setEffectiveRoomId = (rid2) => {
+    if (rid2 && rid2 !== effectiveRoomId) {
+      effectiveRoomId = rid2;
+      emitRoomIdChanged(rid2);
     }
   };
   const peerEntries = /* @__PURE__ */ new Map();
@@ -7190,9 +7190,9 @@ var createRoomWithBridge = (onPeer, onPeerLeave, onSelfLeave, roomOptions = {}) 
   });
   resolvedUserIdentityP.catch(noOp2);
   const effectiveRoomIdP = rolesSlot?.selfAsAdmin && !selfCertifyingRoomRegex.test(initialRoomId) ? resolvedUserIdentityP.then((u) => {
-    const rid = formatSelfCertifyingRoomId(initialRoomId, u.userId);
-    if (!isLeavingOrLeft()) setEffectiveRoomId(rid);
-    return rid;
+    const rid2 = formatSelfCertifyingRoomId(initialRoomId, u.userId);
+    if (!isLeavingOrLeft()) setEffectiveRoomId(rid2);
+    return rid2;
   }) : void 0;
   effectiveRoomIdP?.catch(noOp2);
   const isActiveEntry = (entry) => Boolean(entry && entry.session.phase !== "direct-pending");
@@ -8278,7 +8278,7 @@ var strategy_default = ({ defaultConfig, init, subscribe, announce }) => {
     const isRoomInactive = () => roomState.phase !== "active";
     const peerStates = /* @__PURE__ */ new Map();
     const announceIntervals = [];
-    const topicFor = (rid) => topicPath(libName, appId, rid);
+    const topicFor = (rid2) => topicPath(libName, appId, rid2);
     const deleteRegistrySlotMatching = (predicate) => {
       const appMap = roomRegistry.get(appId);
       if (!appMap) return;
@@ -8357,19 +8357,19 @@ var strategy_default = ({ defaultConfig, init, subscribe, announce }) => {
         roomId,
         peerId: ""
       };
-      const effectiveRoomIdP = bridge.effectiveRoomIdP?.then((rid) => {
-        effectiveRoomId = rid;
-        strategyContext.roomId = rid;
-        if (rid !== roomId && roomState.phase === "active") {
+      const effectiveRoomIdP = bridge.effectiveRoomIdP?.then((rid2) => {
+        effectiveRoomId = rid2;
+        strategyContext.roomId = rid2;
+        if (rid2 !== roomId && roomState.phase === "active") {
           const appSlots = getOrCreateAppMap(roomRegistry, appId);
-          const existingEffective = appSlots.get(rid);
+          const existingEffective = appSlots.get(rid2);
           if (existingEffective?.phase === "leaving") existingEffective.finalizeCleanup();
-          if (!appSlots.has(rid)) appSlots.set(rid, {
+          if (!appSlots.has(rid2)) appSlots.set(rid2, {
             phase: "occupied",
             room: joinedRoom
           });
         }
-        return rid;
+        return rid2;
       });
       effectiveRoomIdP?.catch(noOp2);
       const whenRoomId = (fn) => {
@@ -8377,14 +8377,14 @@ var strategy_default = ({ defaultConfig, init, subscribe, announce }) => {
         p.catch(noOp2);
         return p;
       };
-      const rootTopicP = whenRoomId((rid) => hashTopic(topicFor(rid)));
-      const selfTopicP = all([effectiveRoomIdP ?? Promise.resolve(roomId), selfIdP]).then(([rid, peerId]) => {
+      const rootTopicP = whenRoomId((rid2) => hashTopic(topicFor(rid2)));
+      const selfTopicP = all([effectiveRoomIdP ?? Promise.resolve(roomId), selfIdP]).then(([rid2, peerId]) => {
         resolvedSelfId = peerId;
         strategyContext.peerId = peerId;
-        return hashTopic(topicPath(topicFor(rid), peerId));
+        return hashTopic(topicPath(topicFor(rid2), peerId));
       });
       selfTopicP.catch(noOp2);
-      const key = whenRoomId((rid) => genKey(effectiveConfig.password ?? "", appId, rid));
+      const key = whenRoomId((rid2) => genKey(effectiveConfig.password ?? "", appId, rid2));
       const withKey = (f) => async (signal, peerId, offerId) => ({
         type: signal.type,
         sdp: await f(key, signal.sdp, buildSignalAad(signal.type, peerId, offerId))
@@ -9692,67 +9692,261 @@ var defaultRelayUrls = [
 ];
 
 // net-src.js
-var relays = globalThis.__relays;
+var RELAYS = globalThis.__mqtt || ["wss://broker.emqx.io:8084/mqtt", "wss://broker.hivemq.com:8884/mqtt"];
+var te = new TextEncoder();
+var td = new TextDecoder();
+var AWAY = 12e3;
+var HELLO = 4e3;
+var rid = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, "0")).join("");
+var Relay = class {
+  // the few parts of MQTT 3.1.1 this needs
+  constructor(url, topic, onData, onUp) {
+    Object.assign(this, { url, topic, onData, onUp, up: false, dead: false, wait: 1e3 });
+    this.open();
+  }
+  pack(type, body) {
+    const l = [];
+    let n = body.length;
+    do {
+      let x = n % 128;
+      n = n >> 7;
+      if (n) x |= 128;
+      l.push(x);
+    } while (n);
+    const o = new Uint8Array(1 + l.length + body.length);
+    o[0] = type;
+    o.set(l, 1);
+    o.set(body, 1 + l.length);
+    return o;
+  }
+  str(s) {
+    const b = te.encode(s);
+    return [b.length >> 8, b.length & 255, ...b];
+  }
+  open() {
+    if (this.dead) return;
+    let w;
+    try {
+      w = this.w = new WebSocket(this.url, "mqtt");
+    } catch {
+      return this.again();
+    }
+    w.binaryType = "arraybuffer";
+    let buf = new Uint8Array(0);
+    const slow = setTimeout(() => {
+      if (!this.up) try {
+        w.close();
+      } catch {
+      }
+    }, 12e3);
+    w.onopen = () => w.send(this.pack(16, [...this.str("MQTT"), 4, 2, 0, 40, ...this.str("wlw" + rid(9))]));
+    w.onmessage = (e) => {
+      const d = new Uint8Array(e.data), j = new Uint8Array(buf.length + d.length);
+      j.set(buf);
+      j.set(d, buf.length);
+      buf = j;
+      for (; ; ) {
+        if (buf.length < 2) return;
+        let i = 1, n = 0, m = 1;
+        for (; ; ) {
+          if (i >= buf.length) return;
+          const b2 = buf[i++];
+          n += (b2 & 127) * m;
+          m *= 128;
+          if (!(b2 & 128)) break;
+          if (i > 5) return w.close();
+        }
+        if (buf.length < i + n) return;
+        const k = buf[0] >> 4, b = buf.slice(i, i + n);
+        buf = buf.slice(i + n);
+        if (k === 2) {
+          if (b[1]) return w.close();
+          w.send(this.pack(130, [0, 1, ...this.str(this.topic), 0]));
+        } else if (k === 9) {
+          this.up = true;
+          this.wait = 1e3;
+          clearInterval(this.ping);
+          this.ping = setInterval(() => {
+            try {
+              w.send(new Uint8Array([192, 0]));
+            } catch {
+            }
+          }, 18e3);
+          this.onUp(this);
+        } else if (k === 3) this.onData(b.slice(2 + (b[0] << 8 | b[1])), this);
+      }
+    };
+    w.onclose = () => {
+      clearTimeout(slow);
+      if (this.w === w) {
+        this.up = false;
+        clearInterval(this.ping);
+        this.again();
+      }
+    };
+  }
+  again() {
+    if (this.dead) return;
+    clearTimeout(this.t);
+    this.t = setTimeout(() => this.open(), this.wait);
+    this.wait = Math.min(15e3, this.wait * 1.7);
+  }
+  kick() {
+    if (this.dead || this.up) return;
+    this.wait = 1e3;
+    clearTimeout(this.t);
+    const w = this.w;
+    this.w = null;
+    try {
+      w && w.close();
+    } catch {
+    }
+    this.open();
+  }
+  send(bytes) {
+    const w = this.w;
+    if (!this.up || !w || w.readyState !== 1 || w.bufferedAmount > 6e4) return;
+    const t = this.str(this.topic), b = new Uint8Array(t.length + bytes.length);
+    b.set(t);
+    b.set(bytes, t.length);
+    w.send(this.pack(48, b));
+  }
+  close() {
+    this.dead = true;
+    clearTimeout(this.t);
+    clearInterval(this.ping);
+    try {
+      this.w && this.w.close();
+    } catch {
+    }
+  }
+};
+async function secrets(name) {
+  const base = await crypto.subtle.importKey("raw", te.encode(name), "PBKDF2", false, ["deriveBits"]), bits = new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: te.encode("whole-lawn-world/1"), iterations: 15e4 }, base, 512));
+  return { topic: "wlw/" + Array.from(bits.slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join(""), key: await crypto.subtle.importKey("raw", bits.slice(32), "AES-GCM", false, ["encrypt", "decrypt"]) };
+}
 var lobby = {
   async join(name) {
-    const here = /* @__PURE__ */ new Map(), hs = /* @__PURE__ */ new Set(), es = /* @__PURE__ */ new Set();
-    let room, act, gone = false, hidden = 0, sent = null;
-    const fire = (left = []) => hs.forEach((h) => h({ peers: [...here.values()], left }));
-    const open = () => {
-      room = joinRoom({ appId: "whole-lawn-world", password: name, identity: "none", ...relays ? { relayConfig: { urls: relays } } : { relayConfig: { redundancy: 7 } } }, name);
-      act = room.makeAction("presence");
-      act.onMessage((d, { peerId }) => {
-        if (!d || typeof d !== "object") return;
-        here.set(peerId, { peer: peerId, sameTab: false, kind: "viewer", presence: d });
-        fire();
-      });
-      room.onPeerJoin(({ peerId }) => {
-        if (sent) act.send(sent, { target: peerId }).catch(() => {
-        });
-      });
-      room.onPeerLeave(({ peerId }) => {
-        const p = here.get(peerId);
-        here.delete(peerId);
-        fire(p ? [p] : []);
-      });
-      room.onError((e) => es.forEach((f) => f(e)));
+    const me = rid(8), here = /* @__PURE__ */ new Map(), hs = /* @__PURE__ */ new Set(), { topic, key } = await secrets(name);
+    let seq = Date.now(), gone = false, hello = 0, sent = null, room = null, act = null;
+    const fire = (left = []) => hs.forEach((h) => h({ peers: [...here.values()].map((p) => p.pub), left: left.map((p) => p.pub) }));
+    const drop = (i) => {
+      const p = here.get(i);
+      if (p) {
+        here.delete(i);
+        fire([p]);
+      }
     };
-    const back = async () => {
-      if (document.hidden) {
-        hidden = Date.now();
+    const hear = (m, path) => {
+      if (gone || !m || typeof m !== "object" || typeof m.i !== "string" || m.i.length > 40 || m.i === me || !Number.isFinite(m.s)) return;
+      const now2 = Date.now();
+      let p = here.get(m.i);
+      if (m.bye) {
+        if (p && m.s > p.s) drop(m.i);
         return;
       }
-      if (gone || !hidden || Date.now() - hidden < 5e3) return;
-      hidden = 0;
-      await new Promise((r) => setTimeout(r, 2500));
-      if (gone || Object.keys(room.getPeers()).length) return;
-      const l = [...here.values()];
-      here.clear();
-      fire(l);
-      await room.leave().catch(() => {
-      });
-      if (!gone) open();
+      if (!m.d || typeof m.d !== "object") return;
+      const fresh = !p;
+      if (!p) {
+        if (here.size >= 12) return;
+        p = { s: 0, at: 0, via: /* @__PURE__ */ new Map(), pub: null };
+        here.set(m.i, p);
+      }
+      p.via.set(path, now2);
+      p.at = now2;
+      if (m.s <= p.s) return;
+      p.s = m.s;
+      p.pub = { peer: m.i, sameTab: false, kind: "viewer", presence: m.d, direct: now2 - (p.via.get("direct") || 0) < 3e3 };
+      if (fresh) hello = 0;
+      fire();
     };
-    open();
+    const lock = async (o) => {
+      const iv = crypto.getRandomValues(new Uint8Array(12)), c = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, te.encode(JSON.stringify(o)))), b = new Uint8Array(12 + c.length);
+      b.set(iv);
+      b.set(c, 12);
+      return b;
+    };
+    const relays = RELAYS.map((u) => new Relay(u, topic, async (b, r) => {
+      if (b.length < 30 || b.length > 9e3) return;
+      try {
+        hear(JSON.parse(td.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: b.slice(0, 12) }, key, b.slice(12)))), r);
+      } catch {
+      }
+    }, () => {
+      hello = 0;
+      fire();
+    }));
+    const route = async (o, all2) => {
+      const now2 = Date.now(), need = [...here.values()].filter((p) => now2 - (p.via.get("direct") || 0) > 3e3);
+      if (!all2 && !need.length) return;
+      const live = relays.filter((r) => r.up), good = all2 ? null : live.find((r) => need.every((p) => now2 - (p.via.get(r) || 0) < 1e4)), to = good ? [good] : live;
+      if (!to.length) return;
+      const b = await lock(o);
+      for (const r of to) r.send(b);
+    };
+    const direct = () => {
+      try {
+        room = joinRoom({ appId: "whole-lawn-world", password: name, identity: "none", relayConfig: globalThis.__relays ? { urls: globalThis.__relays } : { redundancy: 7 } }, name);
+        act = room.makeAction("p2");
+        act.onMessage((m) => hear(m, "direct"));
+        room.onError(() => {
+        });
+      } catch {
+        room = act = null;
+      }
+    };
+    if (!globalThis.__noDirect) direct();
+    const tick = setInterval(() => {
+      const now2 = Date.now(), l = [];
+      for (const [i, p] of here) if (now2 - p.at > AWAY) {
+        here.delete(i);
+        l.push(p);
+      }
+      if (l.length) fire(l);
+    }, 1e3);
+    const bye = () => {
+      const o = { i: me, s: ++seq, bye: 1 };
+      if (act) act.send(o).catch(() => {
+      });
+      return route(o, true).catch(() => {
+      });
+    };
+    const back = () => {
+      if (!document.hidden) {
+        hello = 0;
+        relays.forEach((r) => r.kick());
+      }
+    };
     document.addEventListener("visibilitychange", back);
+    addEventListener("online", back);
+    addEventListener("pagehide", bye);
     return {
       name,
-      onPeers(h, bad) {
+      me,
+      status: () => relays.some((r) => r.up) || [...here.values()].some((p) => p.pub && p.pub.direct) ? "online" : "connecting",
+      onPeers(h) {
         hs.add(h);
-        if (bad) es.add(bad);
-        return () => {
-          hs.delete(h);
-          es.delete(bad);
-        };
+        return () => hs.delete(h);
       },
       async presence(d) {
+        if (gone) return;
         sent = d;
-        if (Object.keys(room.getPeers()).length) await act.send(d);
+        const now2 = Date.now(), all2 = now2 - hello > HELLO, o = { i: me, s: ++seq, d };
+        if (all2) hello = now2;
+        if (act && Object.keys(room.getPeers()).length) act.send(o).catch(() => {
+        });
+        await route(o, all2);
       },
       async leave() {
+        await bye();
         gone = true;
+        clearInterval(tick);
         document.removeEventListener("visibilitychange", back);
-        await room.leave();
+        removeEventListener("online", back);
+        removeEventListener("pagehide", bye);
+        setTimeout(() => relays.forEach((r) => r.close()), 300);
+        if (room) await room.leave().catch(() => {
+        });
       }
     };
   }
